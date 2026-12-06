@@ -64,8 +64,11 @@ def tool_app_price(args):
         names = ", ".join(sorted(str(a.get("name", k)) for k, a in matches))
         raise ToolError(f"'{args.get('app')}' matches more than one app: {names}. Ask which one.")
     k, a = matches[0]
+    plans = [p for p in a.get("plans", []) if isinstance(p, dict)]
+    notes = [n for n in a.get("notes", []) if isinstance(n, str)]
     out = {"app": a.get("name", k), "slug": k, "billing_unit": a.get("billing_unit"),
-           "plans": a.get("plans", []), "notes": a.get("notes", []),
+           "plans": plans[:50], "plans_total": len(plans),
+           "plans_truncated": len(plans) > 50, "notes": notes[:20],
            "source": a.get("source"), "checked": a.get("checked"),
            "license": "CC BY 4.0 - credit AppPriceDB with the check date"}
     if not out["source"] or not out["checked"]:
@@ -77,12 +80,18 @@ def tool_billing_rules(args):
     rules = d.get("rules") if isinstance(d, dict) else None
     if not isinstance(rules, list):
         raise RuntimeError("upstream rules.json has an unexpected shape")
+    rules = [r for r in rules if isinstance(r, dict)]
     app = (args.get("app") or "").strip().lower()
     if app:
-        rules = [r for r in rules if app in str(r.get("app", "")).lower()]
+        wanted = app
+        rules = [r for r in rules if wanted in str(r.get("app", "")).lower()]
+        names = sorted({str(r.get("app")) for r in rules})
+        if len(names) > 1:
+            raise ToolError(f"'{args.get('app')}' matches more than one app in the rules: {', '.join(names)}. Ask which one.")
     if not rules:
         raise ToolError(f"no billing rules recorded for '{args.get('app')}'; the dataset may not cover this app")
-    return rules[:50]
+    total = len(rules)
+    return {"rules": rules[:50], "total": total, "truncated": total > 50}
 
 class ToolError(Exception):
     pass
@@ -114,13 +123,19 @@ for line in sys.stdin:
     method, rid = req.get("method"), req.get("id")
     try:
         if method == "initialize":
-            reply(rid, {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "apppricedb", "version": "0.1.0"}})
+            asked = (req.get("params") or {}).get("protocolVersion") if isinstance(req.get("params"), dict) else None
+            reply(rid, {"protocolVersion": asked or "2024-11-05", "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "apppricedb", "version": "0.2.0"}})
+        elif method == "ping":
+            reply(rid, {})
         elif method == "tools/list":
             reply(rid, {"tools": TOOLS})
         elif method == "tools/call":
-            name = req.get("params", {}).get("name")
-            args = req.get("params", {}).get("arguments") or {}
+            params = req.get("params") if isinstance(req.get("params"), dict) else {}
+            name = params.get("name")
+            args = params.get("arguments")
+            if args is None: args = {}
+            if not isinstance(args, dict): raise ToolError("tool arguments must be an object")
             if name not in HANDLERS:
                 reply(rid, error=f"unknown tool {name}", code=-32601)
             else:
