@@ -35,15 +35,22 @@ check("every plan has a price string", all(x.get("price") for x in d.get("plans"
 check("app_price carries source URL", str(d.get("source","")).startswith("https://"), d.get("source",""))
 check("app_price carries check date", bool(d.get("checked")), d.get("checked",""))
 send(p, {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"app_price","arguments":{"app":"NotARealShopifyApp"}}})
-r = read(p); miss = json.loads(r["result"]["content"][0]["text"])
-check("unknown app returns error, not a price", "error" in miss and "plans" not in miss and "not in the dataset" in miss.get("error",""), miss.get("error","")[:70])
+r = read(p); res = r["result"]
+check("unknown app is an error result, not a price", res.get("isError") is True and "not in the dataset" in res["content"][0]["text"], res["content"][0]["text"][:60])
+
+send(p, {"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"app_price","arguments":{"app":"s"}}})
+r = read(p); res = r["result"]
+check("ambiguous name asks instead of guessing", res.get("isError") is True and "matches more than one app" in res["content"][0]["text"])
 
 send(p, {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"billing_rules","arguments":{"app":"Recharge"}}})
 r = read(p); rules = json.loads(r["result"]["content"][0]["text"])
 check("billing_rules returns rules", isinstance(rules,list) and len(rules)>0, f"{len(rules)} rules")
 
 send(p, {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"nope","arguments":{}}})
-r = read(p); check("unknown tool returns error", "error" in r)
+r = read(p); check("unknown tool returns JSON-RPC error -32601", r.get("error",{}).get("code")==-32601)
+
+p.stdin.write("this is not json\n"); p.stdin.flush()
+r = read(p); check("parse error returns -32700", r.get("error",{}).get("code")==-32700)
 
 p.stdin.close(); p.wait(timeout=10)
 print("\nRESULT:", "ALL PASS" if not fails else "FAILED: "+", ".join(fails))
