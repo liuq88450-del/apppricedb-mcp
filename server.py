@@ -123,8 +123,13 @@ for line in sys.stdin:
     method, rid = req.get("method"), req.get("id")
     try:
         if method == "initialize":
-            asked = (req.get("params") or {}).get("protocolVersion") if isinstance(req.get("params"), dict) else None
-            reply(rid, {"protocolVersion": asked or "2024-11-05", "capabilities": {"tools": {}},
+            params = req.get("params") if isinstance(req.get("params"), dict) else {}
+            asked = params.get("protocolVersion")
+            # Only advertise a version we actually implement; never echo an unknown one back,
+            # or both sides believe the handshake succeeded when the framing may differ.
+            SUPPORTED = ("2024-11-05",)
+            version = asked if asked in SUPPORTED else SUPPORTED[0]
+            reply(rid, {"protocolVersion": version, "capabilities": {"tools": {}},
                         "serverInfo": {"name": "apppricedb", "version": "0.2.0"}})
         elif method == "ping":
             reply(rid, {})
