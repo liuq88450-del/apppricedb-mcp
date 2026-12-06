@@ -53,6 +53,11 @@ r = read(p); check("unknown tool returns JSON-RPC error -32601", r.get("error",{
 p.stdin.write("this is not json\n"); p.stdin.flush()
 r = read(p); check("parse error returns -32700", r.get("error",{}).get("code")==-32700)
 
+send(p, {"jsonrpc":"2.0","method":"tools/call","params":{"name":"app_price","arguments":{"app":"Recharge"}}})
+send(p, {"jsonrpc":"2.0","id":11,"method":"ping"})
+r = read(p)
+check("notification gets no response (next reply is the ping)", r.get("id")==11, str(r.get("id")))
+
 send(p, {"jsonrpc":"2.0","id":10,"method":"initialize","params":{"protocolVersion":"1999-01-01"}})
 r = read(p); check("unknown protocol version is not echoed back", r["result"]["protocolVersion"]=="2024-11-05", r["result"]["protocolVersion"])
 
