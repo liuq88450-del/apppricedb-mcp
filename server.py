@@ -126,6 +126,10 @@ for line in sys.stdin:
         if method != "notifications/initialized":
             log(f"ignoring notification {method}")
         continue
+    # A notification sent with an id is malformed, but JSON-RPC still requires a response.
+    if method == "notifications/initialized" and rid is not None:
+        reply(rid, {})
+        continue
     try:
         if method == "initialize":
             params = req.get("params") if isinstance(req.get("params"), dict) else {}
