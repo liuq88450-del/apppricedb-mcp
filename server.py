@@ -11,6 +11,7 @@ vendor source URL and the date it was checked.
 """
 import json, sys, time, urllib.request
 
+VERSION = "1.1.0"   # keep in step with the README and the release tag
 BASE = "https://apppricedb.com/data/"
 CACHE_TTL = 600  # seconds; prices change rarely, but a long session should not hold a stale figure
 _cache = {}
@@ -208,7 +209,7 @@ for line in sys.stdin:
             SUPPORTED = ("2024-11-05",)
             version = asked if asked in SUPPORTED else SUPPORTED[0]
             reply(rid, {"protocolVersion": version, "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "apppricedb", "version": "0.2.0"}})
+                        "serverInfo": {"name": "apppricedb", "version": VERSION}})
         elif method == "ping":
             reply(rid, {})
         elif method == "tools/list":

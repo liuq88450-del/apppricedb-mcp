@@ -17,6 +17,7 @@ def check(name, cond, detail=""):
 
 send(p, {"jsonrpc":"2.0","id":1,"method":"initialize"})
 r = read(p); check("initialize", r.get("result",{}).get("serverInfo",{}).get("name")=="apppricedb")
+check("server reports the README version 1.1.0", r.get("result",{}).get("serverInfo",{}).get("version")=="1.1.0", str(r.get("result",{}).get("serverInfo",{}).get("version")))
 
 send(p, {"jsonrpc":"2.0","method":"notifications/initialized"})
 send(p, {"jsonrpc":"2.0","id":2,"method":"tools/list"})

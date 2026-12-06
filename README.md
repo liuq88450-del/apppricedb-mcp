@@ -1,11 +1,13 @@
 # apppricedb-mcp
 
+**Version 1.1.0** (release tag `v1.1.0`). The running server reports this same version in its `initialize` reply, so a client can tell which build it talks to.
+
 MCP server for [AppPriceDB](https://apppricedb.com/) — a dated price database for Shopify apps. Every figure comes from the vendor's own pricing page, with the date it was checked.
 
 ## Tools
 
 - `list_apps` — every app in the dataset, with its billing unit and check date
-- `app_price` — published plans and prices for one app, plus the source URL and check date
+- `app_price` — published plans and prices for one app, plus the source URL and check date. Pass `conversations` (and optionally `lyro`) to price one monthly conversation volume where the vendor publishes a per-quota table; above the top published tier it returns `quote_required` instead of a figure.
 - `billing_rules` — free-tier caps, overage rates, minimum spends, annual terms, seat counts
 
 The server never estimates: if an app is not in the dataset, it says so and points to the vendor's page.
@@ -13,6 +15,13 @@ The server never estimates: if an app is not in the dataset, it says so and poin
 ## Data
 
 `https://apppricedb.com/data/*.json` — public JSON, no key, CORS enabled. Licence: CC BY 4.0. Credit "AppPriceDB (apppricedb.com), prices checked <date>".
+
+## What is in 1.1.0
+
+- `app_price` accepts `conversations` and `lyro` and returns the monthly price and the annual total for that volume, using the published per-quota table (Tidio today).
+- A volume between published tiers is priced at the tier that covers it, and the reply says so; a volume above the top tier returns `quote_required` with no figure.
+- Without `conversations` the reply is the same plan ranges as before.
+- An app with no per-quota table refuses a volume lookup instead of estimating.
 
 ## Run
 
