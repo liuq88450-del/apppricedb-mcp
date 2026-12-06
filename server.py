@@ -9,20 +9,38 @@ Tools:
 Data: https://apppricedb.com/data/*.json (CC BY 4.0). Every figure carries the
 vendor source URL and the date it was checked.
 """
-import json, sys, urllib.request
+import json, sys, time, urllib.request
 
 BASE = "https://apppricedb.com/data/"
+CACHE_TTL = 600  # seconds; prices change rarely, but a long session should not hold a stale figure
 _cache = {}
 
+def log(msg):
+    sys.stderr.write("[apppricedb-mcp] " + msg + "\n"); sys.stderr.flush()
+
 def fetch(name):
-    if name not in _cache:
-        with urllib.request.urlopen(BASE + name, timeout=20) as r:
-            _cache[name] = json.load(r)
-    return _cache[name]
+    now = time.time()
+    hit = _cache.get(name)
+    if hit and now - hit[0] < CACHE_TTL:
+        return hit[1]
+    last = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(BASE + name, timeout=15) as r:
+                data = json.load(r)
+            _cache[name] = (now, data)
+            return data
+        except Exception as e:
+            last = e
+            log(f"fetch {name} attempt {attempt+1} failed: {e}")
+            time.sleep(1.5 * (attempt + 1))
+    raise RuntimeError(f"could not fetch {name}: {last}")
 
 def apps():
     d = fetch("apps.json")
-    return d.get("apps", d)
+    if not isinstance(d, dict) or not isinstance(d.get("apps"), dict):
+        raise RuntimeError("upstream apps.json has an unexpected shape")
+    return d["apps"]
 
 def tool_list_apps(args):
     out = []
@@ -33,32 +51,41 @@ def tool_list_apps(args):
     return out
 
 def tool_app_price(args):
-    slug = (args.get("app") or "").strip().lower()
+    q = (args.get("app") or "").strip().lower()
+    if not q:
+        raise ToolError("the 'app' argument is required")
     data = apps()
-    hit = None
-    for k, a in data.items():
-        if slug in (k.lower(), str(a.get("name", "")).lower()):
-            hit = (k, a); break
-    if not hit:
-        # try partial match on name
-        for k, a in data.items():
-            if slug and slug in str(a.get("name", "")).lower():
-                hit = (k, a); break
-    if not hit:
-        return {"error": f"app '{args.get('app')}' is not in the dataset",
-                "hint": "Use list_apps to see covered apps. Do not guess a price."}
-    k, a = hit
-    return {"app": a.get("name", k), "slug": k, "billing_unit": a.get("billing_unit"),
-            "plans": a.get("plans", []), "notes": a.get("notes", []),
-            "source": a.get("source"), "checked": a.get("checked"),
-            "license": "CC BY 4.0 - credit AppPriceDB with the check date"}
+    exact = [(k, a) for k, a in data.items() if q in (k.lower(), str(a.get("name", "")).lower())]
+    matches = exact or [(k, a) for k, a in data.items() if q in str(a.get("name", "")).lower()]
+    if not matches:
+        raise ToolError(f"app '{args.get('app')}' is not in the dataset. "
+                        "Use list_apps to see covered apps; do not guess a price.")
+    if len(matches) > 1:
+        names = ", ".join(sorted(str(a.get("name", k)) for k, a in matches))
+        raise ToolError(f"'{args.get('app')}' matches more than one app: {names}. Ask which one.")
+    k, a = matches[0]
+    out = {"app": a.get("name", k), "slug": k, "billing_unit": a.get("billing_unit"),
+           "plans": a.get("plans", []), "notes": a.get("notes", []),
+           "source": a.get("source"), "checked": a.get("checked"),
+           "license": "CC BY 4.0 - credit AppPriceDB with the check date"}
+    if not out["source"] or not out["checked"]:
+        out["data_incomplete"] = "this record is missing its source URL or check date; treat the figures as unverified"
+    return out
 
 def tool_billing_rules(args):
-    rules = fetch("rules.json").get("rules", [])
+    d = fetch("rules.json")
+    rules = d.get("rules") if isinstance(d, dict) else None
+    if not isinstance(rules, list):
+        raise RuntimeError("upstream rules.json has an unexpected shape")
     app = (args.get("app") or "").strip().lower()
     if app:
         rules = [r for r in rules if app in str(r.get("app", "")).lower()]
+    if not rules:
+        raise ToolError(f"no billing rules recorded for '{args.get('app')}'; the dataset may not cover this app")
     return rules[:50]
+
+class ToolError(Exception):
+    pass
 
 TOOLS = [
     {"name": "list_apps", "description": "List every Shopify app in the AppPriceDB dataset with its billing unit and check date.",
@@ -70,9 +97,9 @@ TOOLS = [
 ]
 HANDLERS = {"list_apps": tool_list_apps, "app_price": tool_app_price, "billing_rules": tool_billing_rules}
 
-def reply(rid, result=None, error=None):
+def reply(rid, result=None, error=None, code=-32603):
     msg = {"jsonrpc": "2.0", "id": rid}
-    if error is not None: msg["error"] = {"code": -32603, "message": str(error)}
+    if error is not None: msg["error"] = {"code": code, "message": str(error)}
     else: msg["result"] = result
     sys.stdout.write(json.dumps(msg) + "\n"); sys.stdout.flush()
 
@@ -80,7 +107,10 @@ for line in sys.stdin:
     line = line.strip()
     if not line: continue
     try: req = json.loads(line)
-    except Exception: continue
+    except Exception:
+        reply(None, error="parse error", code=-32700); continue
+    if not isinstance(req, dict) or "method" not in req:
+        reply(req.get("id") if isinstance(req, dict) else None, error="invalid request", code=-32600); continue
     method, rid = req.get("method"), req.get("id")
     try:
         if method == "initialize":
@@ -91,11 +121,18 @@ for line in sys.stdin:
         elif method == "tools/call":
             name = req.get("params", {}).get("name")
             args = req.get("params", {}).get("arguments") or {}
-            if name not in HANDLERS: reply(rid, error=f"unknown tool {name}")
-            else: reply(rid, {"content": [{"type": "text", "text": json.dumps(HANDLERS[name](args), ensure_ascii=False)}]})
+            if name not in HANDLERS:
+                reply(rid, error=f"unknown tool {name}", code=-32601)
+            else:
+                try:
+                    payload = {"content": [{"type": "text", "text": json.dumps(HANDLERS[name](args), ensure_ascii=False)}]}
+                except ToolError as e:
+                    payload = {"content": [{"type": "text", "text": str(e)}], "isError": True}
+                reply(rid, payload)
         elif method == "notifications/initialized":
             continue
         elif rid is not None:
-            reply(rid, error=f"unknown method {method}")
+            reply(rid, error=f"unknown method {method}", code=-32601)
     except Exception as e:
-        reply(rid, error=str(e))
+        log(f"internal error on {method}: {e}")
+        reply(rid, error="internal error; see server stderr", code=-32603)
