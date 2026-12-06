@@ -22,6 +22,10 @@ send(p, {"jsonrpc":"2.0","method":"notifications/initialized"})
 send(p, {"jsonrpc":"2.0","id":2,"method":"tools/list"})
 r = read(p); tools = {t["name"] for t in r["result"]["tools"]}
 check("tools/list has 3 tools", tools == {"list_apps","app_price","billing_rules"}, str(sorted(tools)))
+ti = next(t for t in r["result"]["tools"] if t["name"] == "app_price")
+props = ti.get("inputSchema", {}).get("properties", {})
+check("tools/list exposes conversations as integer", props.get("conversations", {}).get("type") == "integer", str(props.get("conversations")))
+check("tools/list exposes lyro as boolean", props.get("lyro", {}).get("type") == "boolean", str(props.get("lyro")))
 
 send(p, {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_apps","arguments":{}}})
 r = read(p); apps = json.loads(r["result"]["content"][0]["text"])
@@ -66,6 +70,43 @@ r = read(p); check("unknown protocol version is not echoed back", r["result"]["p
 
 send(p, {"jsonrpc":"2.0","id":9,"method":"ping"})
 r = read(p); check("ping answers with empty result", r.get("id")==9 and r.get("result")=={})
+
+
+# --- per-volume pricing (Tidio publishes a per-quota table) ---
+def app_price(args):
+    send(p, {"jsonrpc":"2.0","id":90,"method":"tools/call","params":{"name":"app_price","arguments":args}})
+    return read(p)
+
+r = app_price({"app":"tidio","conversations":500,"lyro":False})
+d = json.loads(r["result"]["content"][0]["text"])
+q = (d.get("volume_price") or [{}])[0]
+check("500 conversations, human only is $109/mo", q.get("monthly") == 109.0, str(q.get("monthly")))
+check("500 human annual total is $1,090", q.get("annual_total") == 1090.0, str(q.get("annual_total")))
+check("500 human cites the published tier", q.get("published_tier") == 500, str(q.get("published_tier")))
+
+r = app_price({"app":"tidio","conversations":500,"lyro":True})
+d = json.loads(r["result"]["content"][0]["text"])
+q = (d.get("volume_price") or [{}])[0]
+check("500 conversations with Lyro AI is $350/mo", q.get("monthly") == 350.0, str(q.get("monthly")))
+check("500 Lyro annual total is $3,500", q.get("annual_total") == 3500.0, str(q.get("annual_total")))
+
+r = app_price({"app":"tidio","conversations":1500})
+d = json.loads(r["result"]["content"][0]["text"])
+qs = d.get("volume_price") or []
+check("above the top tier asks for a quote", len(qs) == 2 and all(x.get("quote_required") for x in qs), str([x.get("quote_required") for x in qs]))
+check("above the top tier returns no monthly figure", all(x.get("monthly") is None for x in qs))
+
+r = app_price({"app":"tidio","conversations":120,"lyro":False})
+d = json.loads(r["result"]["content"][0]["text"])
+q = (d.get("volume_price") or [{}])[0]
+check("a volume between tiers uses the covering tier", q.get("published_tier") == 200 and q.get("monthly") == 49.0, f"{q.get('published_tier')} / {q.get('monthly')}")
+
+r = app_price({"app":"recharge","conversations":500})
+check("an app without a tier table refuses to price a volume", r["result"].get("isError") is True and "no per-volume price table" in r["result"]["content"][0]["text"], r["result"]["content"][0]["text"][:60])
+
+r = app_price({"app":"tidio"})
+d = json.loads(r["result"]["content"][0]["text"])
+check("without a volume the plan ranges are unchanged", d.get("plans_total") == 7 and "volume_price" not in d, str(d.get("plans_total")))
 
 p.stdin.close(); p.wait(timeout=10)
 print("\nRESULT:", "ALL PASS" if not fails else "FAILED: "+", ".join(fails))

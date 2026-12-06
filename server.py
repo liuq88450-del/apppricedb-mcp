@@ -42,6 +42,33 @@ def apps():
         raise RuntimeError("upstream apps.json has an unexpected shape")
     return d["apps"]
 
+# --- volume lookup for apps whose prices live in a per-quota tier table ---
+_TIERED = {"tidio": "tidio-tiers.json"}
+
+def _tiers(slug):
+    name = _TIERED.get(slug)
+    if not name:
+        return None
+    d = fetch(name)
+    if not isinstance(d, dict):
+        return None
+    return d
+
+def _pick_line(t, line):
+    key = "aiConversations" if line == "lyro" else "humanConversations"
+    rows = t.get(key)
+    return rows if isinstance(rows, list) else None
+
+def _tier_for(rows, volume):
+    """The published tier that covers this volume (Tidio sells a quota band, not a per-conversation rate)."""
+    best = None
+    for r in rows:
+        q = r.get("quota")
+        if isinstance(q, int) and q >= volume:
+            if best is None or q < best["quota"]:
+                best = r
+    return best
+
 def tool_list_apps(args):
     out = []
     for slug, a in sorted(apps().items()):
@@ -73,6 +100,48 @@ def tool_app_price(args):
            "license": "CC BY 4.0 - credit AppPriceDB with the check date"}
     if not out["source"] or not out["checked"]:
         out["data_incomplete"] = "this record is missing its source URL or check date; treat the figures as unverified"
+
+    # optional: price one volume instead of returning the plan ranges
+    raw_volume = args.get("conversations")
+    if raw_volume is not None:
+        if isinstance(raw_volume, str):
+            try:
+                raw_volume = int(raw_volume.strip())
+            except ValueError:
+                raise ToolError("'conversations' must be a whole number, e.g. 500")
+        if not isinstance(raw_volume, int) or raw_volume <= 0:
+            raise ToolError("'conversations' must be a positive whole number, e.g. 500")
+        t = _tiers(k)
+        if t is None:
+            raise ToolError(f"no per-volume price table is published for '{out['app']}'. "
+                            "Read the plan ranges above; do not estimate a single volume.")
+        want = args.get("lyro")
+        if want is not None and not isinstance(want, bool):
+            raise ToolError("'lyro' must be true or false")
+        lines = ["human", "lyro"] if want is None else (["lyro"] if want else ["human"])
+        quotes = []
+        for line in lines:
+            rows = _pick_line(t, line)
+            if not rows:
+                raise ToolError(f"the '{line}' tier table is missing from published data")
+            tier = _tier_for(rows, raw_volume)
+            if tier is None:
+                quotes.append({"line": "with Lyro AI" if line == "lyro" else "human only",
+                               "conversations_requested": raw_volume,
+                               "quote_required": True,
+                               "note": "above the highest published tier of %d conversations; the vendor prices this by quote" % max(r["quota"] for r in rows)})
+                continue
+            monthly = tier["cents"] / 100
+            quotes.append({"line": "with Lyro AI" if line == "lyro" else "human only",
+                           "conversations_requested": raw_volume,
+                           "published_tier": tier["quota"],
+                           "monthly": monthly,
+                           "annual_total": monthly * 10,
+                           "annual_note": "annual billing is ten months for twelve" if monthly else "free tier, nothing to bill",
+                           "monthly_formatted": "$%s" % format(int(monthly) if monthly == int(monthly) else monthly, ",")})
+        out["volume_price"] = quotes
+        out["volume_price_basis"] = "the published tier that covers the requested volume, not a per-conversation rate"
+        out["volume_price_checked"] = t.get("extracted")
     return out
 
 def tool_billing_rules(args):
@@ -100,7 +169,7 @@ TOOLS = [
     {"name": "list_apps", "description": "List every Shopify app in the AppPriceDB dataset with its billing unit and check date.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "app_price", "description": "Published plans and prices for one Shopify app, with the vendor source URL and check date. Never estimate: if the app is not in the dataset, say so.",
-     "inputSchema": {"type": "object", "properties": {"app": {"type": "string", "description": "App name or slug, e.g. 'Recharge' or 'recharge'"}}, "required": ["app"]}},
+     "inputSchema": {"type": "object", "properties": {"app": {"type": "string", "description": "App name or slug, e.g. 'Recharge' or 'recharge'"}, "conversations": {"type": "integer", "description": "Optional: price one monthly conversation volume instead of the plan ranges, for apps with a published per-quota table (currently Tidio)"}, "lyro": {"type": "boolean", "description": "Optional with conversations: true for the With Lyro AI line, false for human only; omit to get both"}}, "required": ["app"]}},
     {"name": "billing_rules", "description": "Billing rules for Shopify apps: free-tier caps, overage rates, minimum spends, annual terms, seat counts.",
      "inputSchema": {"type": "object", "properties": {"app": {"type": "string", "description": "Optional app name filter"}}}},
 ]
