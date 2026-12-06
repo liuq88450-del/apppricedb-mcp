@@ -58,6 +58,9 @@ send(p, {"jsonrpc":"2.0","id":11,"method":"ping"})
 r = read(p)
 check("notification gets no response (next reply is the ping)", r.get("id")==11, str(r.get("id")))
 
+send(p, {"jsonrpc":"2.0","id":12,"method":"notifications/initialized"})
+r = read(p); check("initialized with an id still gets a response", r.get("id")==12 and r.get("result")=={}, str(r.get("id")))
+
 send(p, {"jsonrpc":"2.0","id":10,"method":"initialize","params":{"protocolVersion":"1999-01-01"}})
 r = read(p); check("unknown protocol version is not echoed back", r["result"]["protocolVersion"]=="2024-11-05", r["result"]["protocolVersion"])
 
