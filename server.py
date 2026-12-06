@@ -121,6 +121,11 @@ for line in sys.stdin:
     if not isinstance(req, dict) or "method" not in req:
         reply(req.get("id") if isinstance(req, dict) else None, error="invalid request", code=-32600); continue
     method, rid = req.get("method"), req.get("id")
+    # JSON-RPC: a message without an id is a notification and must never get a response.
+    if rid is None and method not in ("initialize",):
+        if method != "notifications/initialized":
+            log(f"ignoring notification {method}")
+        continue
     try:
         if method == "initialize":
             params = req.get("params") if isinstance(req.get("params"), dict) else {}
