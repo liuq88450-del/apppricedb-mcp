@@ -44,13 +44,17 @@ check("ambiguous name asks instead of guessing", res.get("isError") is True and 
 
 send(p, {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"billing_rules","arguments":{"app":"Recharge"}}})
 r = read(p); rules = json.loads(r["result"]["content"][0]["text"])
-check("billing_rules returns rules", isinstance(rules,list) and len(rules)>0, f"{len(rules)} rules")
+check("billing_rules returns rules", isinstance(rules,dict) and len(rules.get("rules",[]))>0, str(rules.get("total"))+" rules")
+check("billing_rules reports truncation flag", "truncated" in rules)
 
 send(p, {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"nope","arguments":{}}})
 r = read(p); check("unknown tool returns JSON-RPC error -32601", r.get("error",{}).get("code")==-32601)
 
 p.stdin.write("this is not json\n"); p.stdin.flush()
 r = read(p); check("parse error returns -32700", r.get("error",{}).get("code")==-32700)
+
+send(p, {"jsonrpc":"2.0","id":9,"method":"ping"})
+r = read(p); check("ping answers with empty result", r.get("id")==9 and r.get("result")=={})
 
 p.stdin.close(); p.wait(timeout=10)
 print("\nRESULT:", "ALL PASS" if not fails else "FAILED: "+", ".join(fails))
