@@ -4,6 +4,10 @@
 
 MCP server for [AppPriceDB](https://apppricedb.com/) — a dated price database for Shopify apps. Every figure comes from the vendor's own pricing page, with the date it was checked.
 
+**Report:** [2026 Shopify App Pricing Report](https://apppricedb.com/report/2026-shopify-app-pricing/) — 32 apps, 62 billing rules, 114 answers (108 with checked dates).
+
+**Glama:** Listed on Glama: https://glama.ai/mcp/servers/liuq88450-del/apppricedb-mcp
+
 ## Tools
 
 - `list_apps` — every app in the dataset, with its billing unit and check date
